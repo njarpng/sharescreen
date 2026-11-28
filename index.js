@@ -2,11 +2,21 @@
 // lalu menyiarkan layar browser sebagai MJPEG ke halaman web di PORT.
 const express = require('express');
 const puppeteer = require('puppeteer-core');
+const fs = require('fs');
+
+// Mic palsu Chromium memancarkan bunyi beep. Ganti dengan file WAV senyap agar tidak ada suara walau belum mute.
+const SILENCE = '/tmp/silence.wav';
+(function writeSilence() {
+  const n = 48000 * 2, h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + n, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(48000, 24); h.writeUInt32LE(96000, 28);
+  h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(n, 40);
+  fs.writeFileSync(SILENCE, Buffer.concat([h, Buffer.alloc(n)]));
+})();
 
 const PORT = process.env.PORT || 3000;
 const { TOKEN, GUILD_ID, CHANNEL_ID } = process.env;
 // Selalu self mute (tidak bisa dimatikan lewat variable); mic tidak pernah bersuara.
-const ACTIONS = ['Mute'];
 const CHROMIUM_PATH = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
 const W = 1280, H = 720;
 
@@ -76,7 +86,8 @@ async function run() {
     headless: 'new',
     defaultViewport: { width: W, height: H },
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=en-US', '--autoplay-policy=no-user-gesture-required',
-      '--use-fake-ui-for-media-stream', '--mute-audio', '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream', '--mute-audio', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${SILENCE}`,
+      '--disable-gpu', '--disable-extensions', '--disable-background-networking', '--js-flags=--max-old-space-size=512',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', `--window-size=${W},${H}`],
   });
@@ -104,7 +115,7 @@ async function run() {
   console.log('Membuka', url);
 
   let tick = 0;
-  let lastJoin = 0, joinSeenSince = 0;
+  let lastJoin = 0, joinSeenSince = 0, lastMuteClick = 0;
   let busy = false;
   setInterval(async () => {
     if (busy) return; // cegah loop tumpang tindih
@@ -128,20 +139,21 @@ async function run() {
         const canReconnect = btns.some((b) => /^(reconnect|rejoin)/i.test(label(b)));
         return { inVoice, canJoin, canReconnect };
       });
+      if (!v.inVoice) lastMuteClick = 0; // sesi voice baru: mute lagi secepatnya
       if (v.inVoice) {
         joinSeenSince = 0;
-        // Hanya self mute (tanpa deafen). Label "Mute" hanya ada bila belum aktif;
-        // setelah aktif labelnya berubah jadi "Unmute", jadi tidak akan di-toggle balik.
-        const m = await page.evaluate((ACTIONS) => {
-          const out = [];
-          for (const name of ACTIONS) {
-            const b = [...document.querySelectorAll('button,[role=button]')]
-              .find((x) => (x.getAttribute('aria-label') || '').trim().toLowerCase() === name.toLowerCase());
-            if (b) { b.click(); out.push(name); }
-          }
-          return out;
-        }, ACTIONS);
-        if (m.length) console.log('Self mute/deaf:', m.join(', '));
+        // Klik Mute sekali saja, lalu tunggu 30 detik sebelum memeriksa lagi. Sebelumnya tombol diklik tiap
+        // 5 detik sehingga mic menyala-mati terus. Jangan klik jika sudah aktif (aria-checked=true / label Unmute).
+        if (Date.now() - lastMuteClick > 30000) {
+          const m = await page.evaluate(() => {
+            const b = [...document.querySelectorAll('button,[role=button],[role=switch]')]
+              .find((x) => (x.getAttribute('aria-label') || '').trim().toLowerCase() === 'mute');
+            if (!b || b.getAttribute('aria-checked') === 'true') return false;
+            b.click();
+            return true;
+          });
+          if (m) { lastMuteClick = Date.now(); console.log('Self mute: Mute'); }
+        }
       }
       else if (v.canJoin || v.canReconnect) {
         if (!joinSeenSince) joinSeenSince = Date.now();
