@@ -5,11 +5,8 @@ const puppeteer = require('puppeteer-core');
 
 const PORT = process.env.PORT || 3000;
 const { TOKEN, GUILD_ID, CHANNEL_ID } = process.env;
-// Atur lewat variable Railway: SELF_MUTE (default true), SELF_DEAFEN (default false).
-const flag = (v, d) => (v === undefined || v === '' ? d : /^(1|true|yes|on)$/i.test(v));
-const ACTIONS = [];
-if (flag(process.env.SELF_DEAFEN, false)) ACTIONS.push('Deafen');
-if (flag(process.env.SELF_MUTE, true)) ACTIONS.push('Mute');
+// Selalu self mute (tidak bisa dimatikan lewat variable); mic tidak pernah bersuara.
+const ACTIONS = ['Mute'];
 const CHROMIUM_PATH = process.env.CHROMIUM_PATH || '/usr/bin/chromium';
 const W = 1280, H = 720;
 
@@ -79,7 +76,7 @@ async function run() {
     headless: 'new',
     defaultViewport: { width: W, height: H },
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=en-US', '--autoplay-policy=no-user-gesture-required',
-      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream', '--mute-audio', '--use-fake-device-for-media-stream',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', `--window-size=${W},${H}`],
   });
